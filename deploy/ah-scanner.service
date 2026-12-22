@@ -1,0 +1,14 @@
+[Unit]
+Description=WoW Forever AH scanner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ah-scanner
+ExecStart=/usr/bin/java -Xmx700m --enable-native-access=ALL-UNNAMED -jar target/ah-scanner.jar
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

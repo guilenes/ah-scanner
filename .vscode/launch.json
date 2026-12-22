@@ -1,0 +1,36 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "name": "AH: list houses",
+      "request": "launch",
+      "mainClass": "ahscanner.Main",
+      "args": "houses",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "type": "java",
+      "name": "AH: run",
+      "request": "launch",
+      "mainClass": "ahscanner.Main",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "type": "java",
+      "name": "AH: probe",
+      "request": "launch",
+      "mainClass": "ahscanner.Main",
+      "args": "probe 13511",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "type": "java",
+      "name": "AH: sync (cloud)",
+      "request": "launch",
+      "mainClass": "ahscanner.Main",
+      "args": "sync",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

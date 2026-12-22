@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AH Scanner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="/chart.js"></script>
+<style>
+  :root { --bg:#14161a; --panel:#1c1f25; --line:#2a2e36; --text:#e6e6e6; --dim:#8a919c;
+          --gold:#e8c35a; --good:#4cc38a; --bad:#e5645c; --accent:#5aa2e8; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:5; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  .tabs button { background:none; border:none; color:var(--dim); font:inherit; padding:6px 10px; cursor:pointer; border-radius:6px; }
+  .tabs button.on { color:var(--text); background:var(--line); }
+  .spacer { flex:1; }
+  .dim { color:var(--dim); }
+  select, input { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 460px; gap:0; height:calc(100vh - 53px); }
+  #list { overflow:auto; padding:12px 20px; }
+  #detail { border-left:1px solid var(--line); overflow:auto; padding:16px 20px; background:var(--panel); }
+  .filters { display:flex; gap:10px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
+  .filters input[type=search] { width:280px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { padding:6px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--dim); font-weight:500; cursor:pointer; user-select:none; position:sticky; top:0; background:var(--bg); }
+  th.sorted { color:var(--text); }
+  tbody tr { cursor:pointer; }
+  tbody tr:hover { background:#20242b; }
+  tbody tr.sel { background:#243041; }
+  .money { font-variant-numeric: tabular-nums; }
+  .g { color:var(--gold); } .s { color:#c0c0c0; } .c { color:#c08050; }
+  .good { color:var(--good); } .bad { color:var(--bad); }
+  .tag { font-size:11px; padding:1px 6px; border-radius:10px; background:var(--line); color:var(--dim); }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:12px 0; }
+  .stat { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .stat b { display:block; font-size:15px; margin-top:2px; }
+  h2 { margin:0; font-size:18px; }
+  h3 { font-size:13px; color:var(--dim); font-weight:500; margin:18px 0 6px; text-transform:uppercase; letter-spacing:.04em; }
+  a { color:var(--accent); }
+  .empty { color:var(--dim); padding:40px 0; text-align:center; }
+  canvas { max-height:220px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AH Scanner</h1>
+  <div class="tabs"><button id="tabItems" class="on">Items</button><button id="tabDeals">Deals now</button></div>
+  <div class="spacer"></div>
+  <span class="dim" id="updated"></span>
+  <label class="dim">House <select id="house"></select></label>
+</header>
+<main>
+  <section id="list">
+    <div class="filters" id="itemFilters">
+      <input type="search" id="search" placeholder="Search name or item id">
+      <label class="dim"><input type="checkbox" id="trusted"> enough history</label>
+      <label class="dim">min sales/day <input type="number" id="minSales" value="0" min="0" step="0.5" style="width:70px"></label>
+      <label class="dim"><input type="checkbox" id="below"> lowest below normal</label>
+      <span class="dim" id="count"></span>
+    </div>
+    <table id="table"><thead></thead><tbody></tbody></table>
+  </section>
+  <aside id="detail"><div class="empty">Click an item to see its history.</div></aside>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+let house, items = [], deals = [], view = 'items', sortKey = 'value', sortDir = -1, selected = null, chart, salesChart;
+
+function money(c) {
+  if (c == null) return '<span class="dim">–</span>';
+  c = Math.round(c);
+  const g = Math.floor(c / 10000), s = Math.floor(c / 100) % 100, cp = c % 100;
+  let out = '';
+  if (g) out += `<span class="g">${g.toLocaleString()}g</span> `;
+  if (g || s) out += `<span class="s">${s}s</span>`;
+  if (!g) out += ` <span class="c">${cp}c</span>`;
+  return `<span class="money">${out.trim()}</span>`;
+}
+const name = r => r.name ? escapeHtml(r.name) : `<span class="dim">item ${r.id}</span>`;
+const escapeHtml = s => s.replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+const ago = ts => { if (!ts) return ''; const m = Math.round((Date.now()/1000 - ts) / 60); return m < 60 ? `${m} min ago` : `${Math.round(m/60)} h ago`; };
+const api = p => fetch(p + (p.includes('?') ? '&' : '?') + 'house=' + house).then(r => r.json());
+
+const COLS = {
+  items: [
+    ['name', 'Item'], ['market', 'Normal price'], ['min', 'Lowest now'], ['pct', '% of normal'],
+    ['qty', 'Qty'], ['salesPerDay', 'Sales/day'], ['value', 'Gold/day'], ['snapshots', 'History']],
+  deals: [
+    ['name', 'Item'], ['unit', 'Price'], ['qty', 'Qty'], ['market', 'Normal price'], ['ratio', '% of normal'],
+    ['profit', 'Profit'], ['salesPerDay', 'Sales/day']]
+};
+
+function rowsFor() {
+  if (view === 'deals') return deals;
+  const q = $('#search').value.trim().toLowerCase(), minS = +$('#minSales').value || 0;
+  return items.filter(r =>
+    (!q || String(r.id) === q || (r.name || '').toLowerCase().includes(q)) &&
+    (!$('#trusted').checked || r.trusted) &&
+    r.salesPerDay >= minS &&
+    (!$('#below').checked || (r.min && r.min < r.market)));
+}
+
+function render() {
+  const cols = COLS[view];
+  if (!cols.some(c => c[0] === sortKey)) { sortKey = view === 'deals' ? 'profit' : 'value'; sortDir = -1; }
+  $('#table thead').innerHTML = '<tr>' + cols.map(([k, l]) =>
+    `<th data-k="${k}" class="${k === sortKey ? 'sorted' : ''}">${l}${k === sortKey ? (sortDir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('') + '</tr>';
+  let rows = rowsFor().slice();
+  rows.sort((a, b) => {
+    const x = a[sortKey] ?? -Infinity, y = b[sortKey] ?? -Infinity;
+    return (typeof x === 'string' || typeof y === 'string') ? sortDir * String(x).localeCompare(String(y)) : sortDir * (x - y);
+  });
+  $('#count').textContent = view === 'items' ? `${rows.length.toLocaleString()} items` : '';
+  rows = rows.slice(0, 300);
+  $('#table tbody').innerHTML = rows.length ? rows.map(r => {
+    const cells = view === 'items' ? [
+      name(r) + (r.trusted ? '' : ' <span class="tag">new</span>'), money(r.market), money(r.min),
+      r.pct == null ? '<span class="dim">–</span>' : `<span class="${r.pct < 100 ? 'good' : r.pct > 130 ? 'bad' : ''}">${r.pct}%</span>`,
+      r.qty.toLocaleString(), r.salesPerDay, money(r.value), r.snapshots]
+    : [name(r), money(r.unit), r.qty, money(r.market), `<span class="good">${r.ratio}%</span>`, money(r.profit), r.salesPerDay];
+    return `<tr data-id="${r.id}" class="${r.id === selected ? 'sel' : ''}">${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  }).join('') : `<tr><td colspan="${cols.length}" class="empty">${view === 'deals' ? 'No deals right now.' : 'No items match.'}</td></tr>`;
+  $('#itemFilters').style.display = view === 'items' ? '' : 'none';
+}
+
+async function load() {
+  items = (await api('/api/items')).map(r => ({ ...r,
+    pct: r.min && r.market ? Math.round(r.min / r.market * 100) : null,
+    value: Math.round(r.market * r.salesPerDay) }));
+  deals = await api('/api/deals');
+  const last = Math.max(0, ...items.map(r => r.seen));
+  $('#updated').textContent = last ? 'data ' + ago(last) : 'no data yet';
+  $('#tabDeals').textContent = `Deals now (${deals.length})`;
+  render();
+  if (selected) showItem(selected);
+}
+
+async function showItem(id) {
+  selected = id; render();
+  const d = await api('/api/item?id=' + id);
+  const pct = d.listings.length && d.market ? Math.round(d.listings[0].unit / d.market * 100) : null;
+  $('#detail').innerHTML = `
+    <h2>${d.name ? escapeHtml(d.name) : 'Item ' + d.id}</h2>
+    <div class="dim">id ${d.id} · <a href="https://www.wowhead.com/forever/item=${d.id}" target="_blank">Wowhead</a></div>
+    <div class="stats">
+      <div class="stat"><span class="dim">Normal price</span><b>${money(d.market)}</b></div>
+      <div class="stat"><span class="dim">Lowest now</span><b>${d.listings.length ? money(d.listings[0].unit) : '–'}${pct ? ` <span class="${pct < 100 ? 'good' : 'dim'}" style="font-size:12px">${pct}%</span>` : ''}</b></div>
+      <div class="stat"><span class="dim">Sales/day</span><b>${d.salesPerDay ?? '–'}</b></div>
+      <div class="stat"><span class="dim">Deal under</span><b>${d.market ? money(d.market * d.dealRatio) : '–'}</b></div>
+      <div class="stat"><span class="dim">For sale</span><b>${d.listings.reduce((a, l) => a + l.qty, 0).toLocaleString()}</b></div>
+      <div class="stat"><span class="dim">Snapshots</span><b>${d.snapshots ?? 0}</b></div>
+    </div>
+    <h3>Price history</h3><canvas id="chart"></canvas>
+    <h3>Estimated sales per day</h3><canvas id="sales"></canvas>
+    <h3>Current listings (from last API snapshot)</h3>
+    <table><thead><tr><th>Price</th><th>Qty</th><th>Time left</th></tr></thead><tbody>
+      ${d.listings.map(l => `<tr><td class="${d.market && l.unit <= d.market * d.dealRatio ? 'good' : ''}">${money(l.unit)}</td><td>${l.qty}</td><td class="dim">${l.timeLeft}</td></tr>`).join('') || '<tr><td colspan="3" class="dim">None</td></tr>'}
+    </tbody></table>`;
+  drawCharts(d);
+}
+
+function drawCharts(d) {
+  if (!window.Chart) { $('#chart').outerHTML = '<div class="dim">Chart library could not load (offline?).</div>'; return; }
+  const fmtT = v => new Date(v * 1000).toLocaleString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+  const gold = v => (v / 10000).toLocaleString(undefined, { maximumFractionDigits: 2 }) + 'g';
+  const base = { responsive:true, animation:false, plugins:{ legend:{ labels:{ color:'#8a919c', boxWidth:12 } } },
+    scales:{ y:{ ticks:{ color:'#8a919c' }, grid:{ color:'#2a2e36' } } } };
+  chart?.destroy(); salesChart?.destroy();
+  chart = new Chart($('#chart'), { type:'line', data:{ datasets:[
+      { label:'Lowest', data:d.history.map(h => ({ x:h[0], y:h[1] })), borderColor:'#5aa2e8', backgroundColor:'#5aa2e8',
+        pointRadius:d.history.map(h => h[4] ? 3 : 0), stepped:true, borderWidth:1.5 },
+      { label:'Market (cheapest 15%)', data:d.history.map(h => ({ x:h[0], y:h[2] })), borderColor:'#e8c35a', backgroundColor:'#e8c35a', pointRadius:0, borderWidth:1.5 },
+      ...(d.market ? [{ label:'Deal threshold', data:d.history.length ? [{ x:d.history[0][0], y:d.market * d.dealRatio }, { x:d.history.at(-1)[0], y:d.market * d.dealRatio }] : [],
+        borderColor:'#4cc38a', borderDash:[4, 4], pointRadius:0, borderWidth:1 }] : [])
+    ] },
+    options:{ ...base, parsing:false, scales:{ ...base.scales,
+      x:{ type:'linear', ticks:{ color:'#8a919c', callback:fmtT, maxTicksLimit:5 }, grid:{ color:'#2a2e36' } },
+      y:{ ...base.scales.y, ticks:{ color:'#8a919c', callback:gold } } },
+      plugins:{ ...base.plugins, tooltip:{ callbacks:{ title:i => fmtT(i[0].parsed.x), label:i => `${i.dataset.label}: ${gold(i.parsed.y)}` } } } } });
+  salesChart = new Chart($('#sales'), { type:'bar', data:{
+      labels:d.salesByDay.map(s => new Date(s[0] * 1000).toLocaleDateString([], { month:'short', day:'numeric' })),
+      datasets:[{ label:'Units', data:d.salesByDay.map(s => s[1]), backgroundColor:'#4cc38a' }] },
+    options:{ ...base, plugins:{ legend:{ display:false } }, scales:{ ...base.scales, x:{ ticks:{ color:'#8a919c' }, grid:{ display:false } } } } });
+}
+
+$('#table').addEventListener('click', e => {
+  const th = e.target.closest('th');
+  if (th) { const k = th.dataset.k; sortDir = k === sortKey ? -sortDir : (k === 'name' ? 1 : -1); sortKey = k; render(); return; }
+  const tr = e.target.closest('tr[data-id]');
+  if (tr) showItem(+tr.dataset.id);
+});
+['#search', '#trusted', '#minSales', '#below'].forEach(s => $(s).addEventListener('input', render));
+$('#tabItems').onclick = () => { view = 'items'; $('#tabItems').classList.add('on'); $('#tabDeals').classList.remove('on'); render(); };
+$('#tabDeals').onclick = () => { view = 'deals'; $('#tabDeals').classList.add('on'); $('#tabItems').classList.remove('on'); render(); };
+$('#house').onchange = () => { house = $('#house').value; selected = null; load(); };
+
+(async () => {
+  const houses = await fetch('/api/houses').then(r => r.json());
+  $('#house').innerHTML = houses.map(h => `<option>${h}</option>`).join('');
+  house = houses[0];
+  await load();
+  setInterval(load, 5 * 60 * 1000);
+})();
+</script>
+</body>
+</html>

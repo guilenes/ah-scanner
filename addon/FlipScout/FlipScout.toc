@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: FlipScout
+## Notes: Finds underpriced auctions using prices from ah-scanner. You click every purchase yourself.
+## SavedVariables: FlipScoutDB, FlipScoutLog
+Data.lua
+Core.lua

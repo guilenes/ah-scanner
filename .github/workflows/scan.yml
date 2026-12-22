@@ -1,0 +1,76 @@
+name: AH scan
+
+on:
+  schedule:
+    - cron: "11 * * * *"   # every hour (GitHub may start it a few minutes late)
+  workflow_dispatch:        # "Run workflow" button for a manual run
+
+concurrency:
+  group: ah-scan            # never two runs on the database at once
+  cancel-in-progress: false
+
+permissions:
+  contents: write           # to update the database in the "data" release
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Reuse the built jar if the code didn't change
+        id: jar
+        uses: actions/cache@v4
+        with:
+          path: target/ah-scanner.jar
+          key: jar-${{ hashFiles('pom.xml', 'src/**') }}
+
+      - name: Build
+        if: steps.jar.outputs.cache-hit != 'true'
+        run: mvn -q -B package
+
+      - name: Download the database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download data -p ah.db.gz -R "$GITHUB_REPOSITORY"; then
+            gunzip -f ah.db.gz
+          elif [ -f seed/ah.db.gz ]; then
+            echo "No cloud database yet: starting from seed/ah.db.gz"
+            gunzip -c seed/ah.db.gz > ah.db
+          else
+            echo "No cloud database yet: starting empty"
+          fi
+
+      - name: Write config
+        env:
+          CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          cp config.cloud.properties config.properties
+          {
+            echo "client.id=$CLIENT_ID"
+            echo "client.secret=$CLIENT_SECRET"
+            echo "discord.webhook=$DISCORD_WEBHOOK"
+          } >> config.properties
+
+      - name: Scan
+        run: java -jar target/ah-scanner.jar once
+
+      - name: Upload the database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gzip -9 -c ah.db > ah.db.gz
+          ls -la ah.db ah.db.gz
+          gh release view data -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
+            gh release create data -R "$GITHUB_REPOSITORY" --title "Database" \
+              --notes "Latest ah-scanner database, replaced every hour by the AH scan workflow."
+          gh release upload data ah.db.gz --clobber -R "$GITHUB_REPOSITORY"

@@ -1,0 +1,7 @@
+# secrets and local data: never commit
+config.properties
+ah.db
+ah.db-*
+cloud.db
+*.key
+target/
