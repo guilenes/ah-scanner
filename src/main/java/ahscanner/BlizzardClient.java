@@ -103,9 +103,27 @@ public final class BlizzardClient {
         return r;
     }
 
+    /**
+     * Icon image URL of an item, from the item media API (static namespace).
+     * Returns null when Blizzard has no data for the item (many Forever items 404 there).
+     */
+    public String itemIconUrl(int itemId) throws IOException, InterruptedException {
+        HttpResponse<String> r = send("/data/wow/media/item/" + itemId, "static");
+        if (r.statusCode() == 404) return null;
+        if (r.statusCode() != 200) throw new IOException("item media " + itemId + " -> HTTP " + r.statusCode());
+        for (JsonNode a : json.readTree(r.body()).path("assets")) {
+            if ("icon".equals(a.path("key").asText())) return a.path("value").asText();
+        }
+        return null;
+    }
+
     private HttpResponse<String> send(String path) throws IOException, InterruptedException {
+        return send(path, "dynamic");
+    }
+
+    private HttpResponse<String> send(String path, String kind) throws IOException, InterruptedException {
         String url = "https://" + cfg.region + ".api.blizzard.com" + path
-                + "?namespace=dynamic-forever-" + cfg.region + "&locale=en_US";
+                + "?namespace=" + kind + "-forever-" + cfg.region + "&locale=en_US";
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(120))
                 .header("Authorization", "Bearer " + token())

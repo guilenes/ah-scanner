@@ -2,7 +2,8 @@ name: AH scan
 
 on:
   schedule:
-    - cron: "11 * * * *"   # every hour (GitHub may start it a few minutes late)
+    - cron: "*/5 * * * *"  # every 5 minutes, GitHub's minimum. Runs are best effort: some get skipped,
+                           # so polling often catches each hourly Blizzard snapshot soon after it's published
   workflow_dispatch:        # "Run workflow" button for a manual run
 
 concurrency:
@@ -65,6 +66,7 @@ jobs:
         run: java -jar target/ah-scanner.jar once
 
       - name: Upload the database
+        if: hashFiles('snapshot.changed') != ''   # only when the scan found a new snapshot
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

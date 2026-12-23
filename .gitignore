@@ -5,3 +5,5 @@ ah.db-*
 cloud.db
 *.key
 target/
+icons.properties
+snapshot.changed

@@ -19,6 +19,18 @@ public final class Database implements AutoCloseable {
         c = DriverManager.getConnection("jdbc:sqlite:" + path);
         try (Statement s = c.createStatement()) {
             s.execute("PRAGMA journal_mode=WAL");
+        }
+        createSchema();
+    }
+
+    /** Creates missing tables; also run after a restore, which may bring an older schema. */
+    private void createSchema() throws SQLException {
+        try (Statement s = c.createStatement()) {
+            s.execute("""
+                CREATE TABLE IF NOT EXISTS item_info(
+                  item_id INTEGER PRIMARY KEY, quality INTEGER, item_level INTEGER, required_level INTEGER,
+                  class_id INTEGER, subclass_id INTEGER, type TEXT, subtype TEXT, equip_slot TEXT,
+                  stack_size INTEGER, vendor_price INTEGER, bind_type INTEGER, reagent INTEGER, icon INTEGER)""");
             s.execute("""
                 CREATE TABLE IF NOT EXISTS snapshots(
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -240,6 +252,28 @@ public final class Database implements AutoCloseable {
         return added;
     }
 
+    /** Saves item details from the addon ("^"-separated, see FlipScout's saveItemInfo). Returns rows written. */
+    public int saveInfo(Map<Integer, String> info) throws SQLException {
+        int n = 0;
+        try (PreparedStatement ps = c.prepareStatement("INSERT OR REPLACE INTO item_info VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
+            for (var e : info.entrySet()) {
+                String[] f = e.getValue().split("\\^", -1);
+                if (f.length < 13) continue;
+                ps.setInt(1, e.getKey());
+                ps.setInt(2, intOr(f[0], -1)); ps.setInt(3, intOr(f[1], 0)); ps.setInt(4, intOr(f[2], 0));
+                ps.setInt(5, intOr(f[3], -1)); ps.setInt(6, intOr(f[4], -1));
+                ps.setString(7, f[5]); ps.setString(8, f[6]); ps.setString(9, f[7]);
+                ps.setInt(10, intOr(f[8], 1)); ps.setLong(11, longOr(f[9], 0)); ps.setInt(12, intOr(f[10], 0));
+                ps.setInt(13, intOr(f[11], 0)); ps.setLong(14, longOr(f[12], 0));
+                n += ps.executeUpdate();
+            }
+        }
+        return n;
+    }
+
+    private static int intOr(String s, int d) { try { return (int) Double.parseDouble(s.trim()); } catch (Exception e) { return d; } }
+    private static long longOr(String s, long d) { try { return (long) Double.parseDouble(s.trim()); } catch (Exception e) { return d; } }
+
     public boolean alreadyAlerted(int houseId, long auctionId) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM alerts WHERE house_id=? AND auction_id=?")) {
             ps.setInt(1, houseId); ps.setLong(2, auctionId);
@@ -276,6 +310,7 @@ public final class Database implements AutoCloseable {
         try (Statement s = c.createStatement()) {
             s.executeUpdate("restore from \"" + file.toAbsolutePath() + "\"");
         }
+        createSchema();
     }
 
     /** Folds the WAL journal into the main file, so ah.db alone holds everything (before uploading it). */

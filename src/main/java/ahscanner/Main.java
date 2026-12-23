@@ -97,7 +97,8 @@ public final class Main {
     /** One scan, then cleanup; used by the GitHub workflow. Closing folds everything into ah.db. */
     private void once() throws Exception {
         try {
-            scanAll();
+            // tells the workflow whether there is anything new to upload
+            if (scanAll()) java.nio.file.Files.writeString(Path.of("snapshot.changed"), "1");
             int removed = db.prune(cfg.retentionDays);
             if (removed > 0) log("Pruned " + removed + " rows older than " + cfg.retentionDays + " days");
         } finally {
@@ -157,11 +158,13 @@ public final class Main {
         log("Running. Checking every " + cfg.pollMinutes + " min. Ctrl+C to stop.");
     }
 
-    private void scanAll() throws Exception {
+    /** Returns true if anything new was stored. */
+    private boolean scanAll() throws Exception {
         if (cfg.houseIds.isEmpty()) throw new IllegalStateException("Set house.ids in config.properties (run 'houses' first)");
         boolean changed = importer.importNew();
         for (int house : cfg.houseIds) changed |= scanHouse(house);
         if (changed && !cfg.addonDataPath.isEmpty()) exportAddonData();
+        return changed;
     }
 
     /** Returns true if a new snapshot was processed. */

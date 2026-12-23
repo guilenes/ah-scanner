@@ -11,6 +11,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -30,24 +32,37 @@ import java.util.Map;
  *   GET /api/items?house=  every item: normal price, lowest now, quantity, sales/day, history depth
  *   GET /api/item?house=&id=  one item: price history, sales per day, current listings
  *   GET /api/deals?house=  current deals (same rules as the alerts)
+ *   GET /icon?id=          the item's icon (Blizzard item media, cached in icons.properties)
  */
 public final class WebServer {
     private final Config cfg;
     private final Connection c;
     private final ObjectMapper json = new ObjectMapper();
     private final Map<Integer, CachedItems> cache = new HashMap<>();
+    private final BlizzardClient blizzard;
+    /** itemId -> icon URL, or "" when Blizzard has none. Kept outside ah.db, which sync replaces. */
+    private final java.util.concurrent.ConcurrentHashMap<Integer, String> icons = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Path iconFile;
 
     private record CachedItems(long version, List<Map<String, Object>> rows, Map<Integer, ItemValue> values) {}
 
     public WebServer(Config cfg) throws SQLException {
         this.cfg = cfg;
         this.c = DriverManager.getConnection("jdbc:sqlite:" + cfg.dbPath);
+        this.blizzard = new BlizzardClient(cfg);
+        this.iconFile = Path.of(cfg.dbPath).toAbsolutePath().resolveSibling("icons.properties");
+        if (Files.exists(iconFile)) {
+            java.util.Properties p = new java.util.Properties();
+            try (var r = Files.newBufferedReader(iconFile)) { p.load(r); } catch (IOException ignored) { }
+            p.forEach((k, v) -> icons.put(Integer.parseInt((String) k), (String) v));
+        }
     }
 
     public void start() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", cfg.webPort), 0);
         server.createContext("/", this::handle);
-        server.setExecutor(null); // one thread: the SQLite connection is never shared between threads
+        // several threads so icon downloads don't block the page; database access is synchronized
+        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
         server.start();
     }
 
@@ -59,10 +74,13 @@ public final class WebServer {
             switch (path) {
                 case "/" -> resource(ex, "/web/index.html", "text/html; charset=utf-8");
                 case "/chart.js" -> resource(ex, "/web/chart.umd.js", "text/javascript; charset=utf-8");
+                case "/hammer.js" -> resource(ex, "/web/hammer.min.js", "text/javascript; charset=utf-8");
+                case "/chart-zoom.js" -> resource(ex, "/web/chartjs-plugin-zoom.min.js", "text/javascript; charset=utf-8");
                 case "/api/houses" -> send(ex, 200, json.writeValueAsString(cfg.houseIds));
-                case "/api/items" -> send(ex, 200, json.writeValueAsString(items(house).rows()));
-                case "/api/item" -> send(ex, 200, json.writeValueAsString(item(house, Integer.parseInt(q.get("id")))));
-                case "/api/deals" -> send(ex, 200, json.writeValueAsString(deals(house)));
+                case "/icon" -> icon(ex, Integer.parseInt(q.get("id")));
+                case "/api/items" -> { String b; synchronized (this) { b = json.writeValueAsString(items(house).rows()); } send(ex, 200, b); }
+                case "/api/item" -> { String b; synchronized (this) { b = json.writeValueAsString(item(house, Integer.parseInt(q.get("id")))); } send(ex, 200, b); }
+                case "/api/deals" -> { String b; synchronized (this) { b = json.writeValueAsString(deals(house)); } send(ex, 200, b); }
                 default -> send(ex, 404, "{\"error\":\"not found\"}");
             }
         } catch (Exception e) {
@@ -73,9 +91,9 @@ public final class WebServer {
     // ---------- data ----------
 
     private long version(int house) throws SQLException {
-        // changes when a snapshot or item names are added
+        // changes when a snapshot, item names or item details are added
         try (PreparedStatement ps = c.prepareStatement(
-                "SELECT COALESCE(MAX(id),0) * 1000000 + (SELECT COUNT(*) FROM item_names) FROM snapshots WHERE house_id=?")) {
+                "SELECT COALESCE(MAX(id),0) * 1000000 + (SELECT COUNT(*) FROM item_names) * 7 + (SELECT COUNT(*) FROM item_info) FROM snapshots WHERE house_id=?")) {
             ps.setInt(1, house);
             ResultSet rs = ps.executeQuery();
             return rs.next() ? rs.getLong(1) : 0;
@@ -120,6 +138,7 @@ public final class WebServer {
             while (rs.next()) latest.put(rs.getInt(1), new long[]{rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5)});
         }
         Map<Integer, String> names = names();
+        Map<Integer, Map<String, Object>> info = info();
 
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<Integer, ItemValue> values = new HashMap<>();
@@ -142,6 +161,7 @@ public final class WebServer {
             r.put("salesPerDay", Math.round(perDay * 10) / 10.0);
             r.put("snapshots", p.size());
             r.put("trusted", p.size() >= cfg.historyMinSnapshots);
+            r.putAll(info.getOrDefault(id, Map.of()));
             rows.add(r);
         }
         CachedItems fresh = new CachedItems(v, rows, values);
@@ -153,16 +173,25 @@ public final class WebServer {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", id);
         out.put("name", names().get(id));
+        out.putAll(info().getOrDefault(id, Map.of()));
         List<long[]> history = new ArrayList<>();
         try (PreparedStatement ps = c.prepareStatement("""
-                SELECT p.ts, p.min_unit, p.market_unit, p.quantity, s.last_modified LIKE 'addon%'
+                SELECT p.ts, p.min_unit, p.market_unit, p.quantity, s.last_modified LIKE 'addon%', p.listings
                 FROM item_prices p JOIN snapshots s ON s.id=p.snapshot_id
                 WHERE p.house_id=? AND p.item_id=? ORDER BY p.ts""")) {
             ps.setInt(1, house); ps.setInt(2, id);
             ResultSet rs = ps.executeQuery();
-            while (rs.next()) history.add(new long[]{rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5)});
+            while (rs.next()) history.add(new long[]{rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getLong(6)});
         }
-        out.put("history", history); // [ts, min, market, quantity, fromAddon]
+        out.put("history", history); // [ts, min, market, quantity, fromAddon, listings]
+        List<long[]> salesBySnap = new ArrayList<>();
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT ts, SUM(quantity) FROM sales WHERE house_id=? AND item_id=? GROUP BY ts ORDER BY ts")) {
+            ps.setInt(1, house); ps.setInt(2, id);
+            ResultSet rs = ps.executeQuery();
+            while (rs.next()) salesBySnap.add(new long[]{rs.getLong(1), rs.getLong(2)});
+        }
+        out.put("salesBySnapshot", salesBySnap); // [ts, units sold since the previous snapshot]
         List<long[]> sales = new ArrayList<>();
         try (PreparedStatement ps = c.prepareStatement(
                 "SELECT ts/86400, SUM(quantity) FROM sales WHERE house_id=? AND item_id=? GROUP BY ts/86400 ORDER BY 1")) {
@@ -199,6 +228,7 @@ public final class WebServer {
             while (rs.next()) live.add(new Listing(rs.getLong(1), rs.getInt(2), rs.getInt(3), rs.getLong(4), rs.getString(5)));
         }
         Map<Integer, String> names = names();
+        Map<Integer, Map<String, Object>> info = info();
         List<Map<String, Object>> out = new ArrayList<>();
         for (DealFinder.Deal d : DealFinder.find(live, values, cfg)) {
             Map<String, Object> r = new LinkedHashMap<>();
@@ -210,9 +240,71 @@ public final class WebServer {
             r.put("ratio", Math.round(d.ratio() * 100));
             r.put("profit", d.profit());
             r.put("salesPerDay", Math.round(d.value().salesPerDay() * 10) / 10.0);
+            r.putAll(info.getOrDefault(d.listing().itemId(), Map.of()));
             out.add(r);
         }
         return out;
+    }
+
+    /** Item details from the addon, with short JSON keys. */
+    private Map<Integer, Map<String, Object>> info() throws SQLException {
+        Map<Integer, Map<String, Object>> m = new HashMap<>();
+        try (PreparedStatement ps = c.prepareStatement("""
+                SELECT item_id, quality, item_level, required_level, type, subtype, equip_slot,
+                       stack_size, vendor_price, bind_type, reagent FROM item_info""")) {
+            ResultSet rs = ps.executeQuery();
+            while (rs.next()) {
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("quality", rs.getInt(2));
+                r.put("ilvl", rs.getInt(3));
+                r.put("reqLevel", rs.getInt(4));
+                r.put("type", rs.getString(5));
+                r.put("subtype", rs.getString(6));
+                r.put("slot", rs.getString(7));
+                r.put("stack", rs.getInt(8));
+                r.put("vendor", rs.getLong(9));
+                r.put("bind", rs.getInt(10));
+                r.put("reagent", rs.getInt(11) == 1);
+                m.put(rs.getInt(1), r);
+            }
+        } catch (SQLException e) {
+            if (!String.valueOf(e.getMessage()).contains("no such table")) throw e;
+        }
+        return m;
+    }
+
+    /** Redirects to the item's icon; fetched from Blizzard once, then served from the cache. */
+    private void icon(HttpExchange ex, int id) throws IOException {
+        String url = icons.get(id);
+        if (url == null) {
+            try {
+                String found = blizzard.itemIconUrl(id);
+                url = found == null ? "" : found;
+            } catch (Exception e) {
+                url = null; // network error: try again next time
+            }
+            if (url != null) {
+                icons.put(id, url);
+                saveIcons();
+            }
+        }
+        if (url != null && !url.isEmpty()) {
+            ex.getResponseHeaders().set("Location", url);
+            ex.getResponseHeaders().set("Cache-Control", "max-age=604800");
+            ex.sendResponseHeaders(302, -1);
+            ex.close();
+        } else {
+            byte[] svg = "<svg xmlns='http://www.w3.org/2000/svg' width='36' height='36'><rect width='36' height='36' rx='4' fill='#2a2e36'/><text x='18' y='24' font-size='16' text-anchor='middle' fill='#8a919c' font-family='sans-serif'>?</text></svg>".getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "image/svg+xml");
+            ex.sendResponseHeaders(200, svg.length);
+            try (OutputStream os = ex.getResponseBody()) { os.write(svg); }
+        }
+    }
+
+    private synchronized void saveIcons() {
+        java.util.Properties p = new java.util.Properties();
+        icons.forEach((k, v) -> p.setProperty(String.valueOf(k), v));
+        try (var w = Files.newBufferedWriter(iconFile)) { p.store(w, "item icon URLs (empty = none on Blizzard)"); } catch (IOException ignored) { }
     }
 
     private Map<Integer, String> names() throws SQLException {

@@ -65,14 +65,24 @@ public final class AddonImporter {
     }
 
     private void importNames(String text) throws java.sql.SQLException {
-        int start = text.indexOf("[\"names\"]");
-        if (start < 0) return;
-        int end = text.indexOf("}", start);
-        java.util.Map<Integer, String> names = new java.util.HashMap<>();
-        Matcher m = NAME.matcher(text.substring(start, end < 0 ? text.length() : end));
-        while (m.find()) names.put(Integer.parseInt(m.group(1)), m.group(2).replace("\\\"", "\"").replace("\\\\", "\\"));
-        int added = db.saveNames(names);
+        int added = db.saveNames(table(text, "names"));
         if (added > 0) log("Imported " + added + " item names from the addon");
+        var info = table(text, "info");
+        if (!info.isEmpty()) {
+            int n = db.saveInfo(info);
+            if (n > 0) log("Imported details (rarity, level, type...) for " + n + " items");
+        }
+    }
+
+    /** Reads a { [id] = "text", ... } table of FlipScoutLog by key. */
+    private static java.util.Map<Integer, String> table(String text, String key) {
+        java.util.Map<Integer, String> out = new java.util.HashMap<>();
+        int start = text.indexOf("[\"" + key + "\"]");
+        if (start < 0) return out;
+        int end = text.indexOf("}", start);
+        Matcher m = NAME.matcher(text.substring(start, end < 0 ? text.length() : end));
+        while (m.find()) out.put(Integer.parseInt(m.group(1)), m.group(2).replace("\\\"", "\"").replace("\\\\", "\\"));
+        return out;
     }
 
     private static List<ItemStats> parse(String body) {

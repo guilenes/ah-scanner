@@ -5,9 +5,12 @@
 <title>AH Scanner</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="/chart.js"></script>
+<script src="/hammer.js"></script>
+<script src="/chart-zoom.js"></script>
 <style>
   :root { --bg:#14161a; --panel:#1c1f25; --line:#2a2e36; --text:#e6e6e6; --dim:#8a919c;
-          --gold:#e8c35a; --good:#4cc38a; --bad:#e5645c; --accent:#5aa2e8; }
+          --gold:#e8c35a; --good:#4cc38a; --bad:#e5645c; --accent:#5aa2e8;
+          --q0:#9d9d9d; --q1:#ffffff; --q2:#1eff00; --q3:#0070dd; --q4:#a335ee; --q5:#ff8000; --q6:#e6cc80; --q7:#00ccff; --qu:#8a919c; }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
   header { display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:5; }
@@ -16,20 +19,31 @@
   .tabs button.on { color:var(--text); background:var(--line); }
   .spacer { flex:1; }
   .dim { color:var(--dim); }
-  select, input { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
-  main { display:grid; grid-template-columns: minmax(0,1fr) 460px; gap:0; height:calc(100vh - 53px); }
+  select, input { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; }
+  input[type=number] { width:64px; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 460px; height:calc(100vh - 53px); }
   #list { overflow:auto; padding:12px 20px; }
   #detail { border-left:1px solid var(--line); overflow:auto; padding:16px 20px; background:var(--panel); }
-  .filters { display:flex; gap:10px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
-  .filters input[type=search] { width:280px; }
+  .filters { display:flex; gap:10px 14px; align-items:center; margin-bottom:8px; flex-wrap:wrap; }
+  .filters input[type=search] { width:240px; }
+  .filters label { color:var(--dim); white-space:nowrap; }
+  .chips { display:flex; gap:4px; }
+  .chip { border:1px solid var(--line); background:var(--bg); border-radius:12px; padding:3px 9px; font-size:12px; cursor:pointer; user-select:none; opacity:.45; }
+  .chip.on { opacity:1; border-color:currentColor; }
+  #more { display:none; padding:10px 12px; border:1px solid var(--line); border-radius:8px; margin-bottom:10px; }
+  #more.open { display:flex; }
+  .linkbtn { background:none; border:none; color:var(--accent); cursor:pointer; font:inherit; padding:0; }
   table { width:100%; border-collapse:collapse; }
-  th, td { padding:6px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th, td { padding:5px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; }
   th:first-child, td:first-child { text-align:left; }
-  th { color:var(--dim); font-weight:500; cursor:pointer; user-select:none; position:sticky; top:0; background:var(--bg); }
+  th { color:var(--dim); font-weight:500; cursor:pointer; user-select:none; position:sticky; top:0; background:var(--bg); z-index:1; }
   th.sorted { color:var(--text); }
   tbody tr { cursor:pointer; }
   tbody tr:hover { background:#20242b; }
   tbody tr.sel { background:#243041; }
+  .item { display:flex; align-items:center; gap:8px; }
+  .item img { width:22px; height:22px; border-radius:4px; border:1px solid currentColor; flex:none; background:var(--line); }
+  .ilvl { font-size:11px; color:var(--dim); border:1px solid var(--line); border-radius:4px; padding:0 4px; }
   .money { font-variant-numeric: tabular-nums; }
   .g { color:var(--gold); } .s { color:#c0c0c0; } .c { color:#c08050; }
   .good { color:var(--good); } .bad { color:var(--bad); }
@@ -37,11 +51,35 @@
   .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:12px 0; }
   .stat { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
   .stat b { display:block; font-size:15px; margin-top:2px; }
+  .props { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin-top:10px; font-size:13px; }
+  .props span:nth-child(odd) { color:var(--dim); }
+  .title { display:flex; gap:12px; align-items:center; }
+  .title img { width:44px; height:44px; border-radius:6px; border:2px solid currentColor; }
   h2 { margin:0; font-size:18px; }
   h3 { font-size:13px; color:var(--dim); font-weight:500; margin:18px 0 6px; text-transform:uppercase; letter-spacing:.04em; }
   a { color:var(--accent); }
   .empty { color:var(--dim); padding:40px 0; text-align:center; }
-  canvas { max-height:220px; }
+  #detail canvas { max-height:220px; }
+  h3 .linkbtn { float:right; text-transform:none; letter-spacing:0; font-size:12px; }
+  /* big chart */
+  #big { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:20; display:none; align-items:center; justify-content:center; }
+  #big.open { display:flex; }
+  #bigBox { width:94vw; height:90vh; background:var(--panel); border:1px solid var(--line); border-radius:10px; display:flex; flex-direction:column; padding:14px 18px; gap:10px; }
+  #bigHead { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  #bigHead h2 { display:flex; align-items:center; gap:10px; }
+  #bigHead h2 img { width:30px; height:30px; border-radius:5px; border:2px solid currentColor; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .seg button { background:none; border:none; color:var(--dim); padding:5px 10px; font:inherit; cursor:pointer; }
+  .seg button.on { background:var(--line); color:var(--text); }
+  .btn { background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:5px 10px; font:inherit; cursor:pointer; }
+  #bigSeries { display:flex; gap:6px; flex-wrap:wrap; }
+  #bigSeries .chip { display:flex; align-items:center; gap:6px; }
+  #bigSeries .chip i { width:10px; height:10px; border-radius:2px; display:inline-block; }
+  #bigWrap { flex:1; min-height:0; position:relative; }
+  #bigWrap canvas { position:absolute; inset:0; }
+  #bigStats { display:grid; grid-template-columns:repeat(8, minmax(0,1fr)); gap:8px; }
+  #bigStats .stat b { font-size:14px; }
+  #bigHint { font-size:12px; }
 </style>
 </head>
 <body>
@@ -54,20 +92,60 @@
 </header>
 <main>
   <section id="list">
-    <div class="filters" id="itemFilters">
+    <div class="filters">
       <input type="search" id="search" placeholder="Search name or item id">
-      <label class="dim"><input type="checkbox" id="trusted"> enough history</label>
-      <label class="dim">min sales/day <input type="number" id="minSales" value="0" min="0" step="0.5" style="width:70px"></label>
-      <label class="dim"><input type="checkbox" id="below"> lowest below normal</label>
+      <div class="chips" id="rarity"></div>
+      <select id="type"><option value="">All types</option></select>
+      <select id="subtype"><option value="">All subtypes</option></select>
+      <button class="linkbtn" id="moreBtn">More filters ▾</button>
+      <button class="linkbtn" id="reset">Reset</button>
       <span class="dim" id="count"></span>
+    </div>
+    <div class="filters" id="more">
+      <label>Slot <select id="slot"><option value="">Any</option></select></label>
+      <label>Item level <input type="number" id="ilvlMin" placeholder="min"> – <input type="number" id="ilvlMax" placeholder="max"></label>
+      <label>Required level <input type="number" id="reqMin" placeholder="min"> – <input type="number" id="reqMax" placeholder="max"></label>
+      <label>Binding <select id="bind"><option value="">Any</option></select></label>
+      <label>Crafting reagent <select id="reagent"><option value="">Any</option><option value="1">Reagents only</option><option value="0">Not reagents</option></select></label>
+      <label>Stack <select id="stack"><option value="">Any</option><option value="1">Stackable</option><option value="0">Not stackable</option></select></label>
+      <label>Min sales/day <input type="number" id="minSales" value="0" min="0" step="0.5"></label>
+      <label><input type="checkbox" id="trusted"> enough history</label>
+      <label><input type="checkbox" id="below"> lowest below normal</label>
+      <label><input type="checkbox" id="vendor"> lowest below vendor price</label>
     </div>
     <table id="table"><thead></thead><tbody></tbody></table>
   </section>
   <aside id="detail"><div class="empty">Click an item to see its history.</div></aside>
 </main>
+<div id="big"><div id="bigBox">
+  <div id="bigHead">
+    <h2 id="bigTitle"></h2>
+    <div class="seg" id="bigRange">
+      <button data-r="86400">24 h</button><button data-r="259200">3 days</button><button data-r="604800">7 days</button>
+      <button data-r="2592000">30 days</button><button data-r="0" class="on">All</button>
+    </div>
+    <button class="btn" id="bigReset">Reset zoom</button>
+    <span class="dim" id="bigHint">Wheel: zoom · drag: zoom to a period · Shift+drag: pan</span>
+    <div class="spacer"></div>
+    <button class="btn" id="bigClose">Close ✕</button>
+  </div>
+  <div id="bigSeries"></div>
+  <div id="bigWrap"><canvas id="bigChart"></canvas></div>
+  <div id="bigStats"></div>
+</div></div>
 <script>
 const $ = s => document.querySelector(s);
 let house, items = [], deals = [], view = 'items', sortKey = 'value', sortDir = -1, selected = null, chart, salesChart;
+const QUALITY = ['Poor', 'Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Artifact', 'Heirloom'];
+const BIND = { 0:'No binding', 1:'Bind on pickup', 2:'Bind on equip', 3:'Bind on use', 4:'Quest item' };
+const SLOTS = { INVTYPE_HEAD:'Head', INVTYPE_NECK:'Neck', INVTYPE_SHOULDER:'Shoulder', INVTYPE_BODY:'Shirt', INVTYPE_CHEST:'Chest',
+  INVTYPE_ROBE:'Chest', INVTYPE_WAIST:'Waist', INVTYPE_LEGS:'Legs', INVTYPE_FEET:'Feet', INVTYPE_WRIST:'Wrist', INVTYPE_HAND:'Hands',
+  INVTYPE_FINGER:'Finger', INVTYPE_TRINKET:'Trinket', INVTYPE_CLOAK:'Back', INVTYPE_WEAPON:'One-hand', INVTYPE_SHIELD:'Off-hand (shield)',
+  INVTYPE_2HWEAPON:'Two-hand', INVTYPE_WEAPONMAINHAND:'Main hand', INVTYPE_WEAPONOFFHAND:'Off hand', INVTYPE_HOLDABLE:'Held in off-hand',
+  INVTYPE_RANGED:'Ranged', INVTYPE_RANGEDRIGHT:'Ranged', INVTYPE_THROWN:'Thrown', INVTYPE_RELIC:'Relic', INVTYPE_TABARD:'Tabard',
+  INVTYPE_BAG:'Bag', INVTYPE_QUIVER:'Quiver', INVTYPE_AMMO:'Ammo' };
+const slotName = s => !s ? '' : (SLOTS[s] || s.replace('INVTYPE_', '').toLowerCase());
+const qColor = q => q == null || q < 0 ? 'var(--qu)' : `var(--q${q})`;
 
 function money(c) {
   if (c == null) return '<span class="dim">–</span>';
@@ -79,51 +157,91 @@ function money(c) {
   if (!g) out += ` <span class="c">${cp}c</span>`;
   return `<span class="money">${out.trim()}</span>`;
 }
-const name = r => r.name ? escapeHtml(r.name) : `<span class="dim">item ${r.id}</span>`;
 const escapeHtml = s => s.replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
 const ago = ts => { if (!ts) return ''; const m = Math.round((Date.now()/1000 - ts) / 60); return m < 60 ? `${m} min ago` : `${Math.round(m/60)} h ago`; };
 const api = p => fetch(p + (p.includes('?') ? '&' : '?') + 'house=' + house).then(r => r.json());
 
+// icon + name in rarity colour + item level: shown on every line
+const itemCell = r => `<span class="item" style="color:${qColor(r.quality)}">
+  <img loading="lazy" src="/icon?id=${r.id}" alt="">
+  <span>${r.name ? escapeHtml(r.name) : `<span class="dim">item ${r.id}</span>`}</span>
+  ${r.ilvl ? `<span class="ilvl">${r.ilvl}</span>` : ''}</span>`;
+
 const COLS = {
-  items: [
-    ['name', 'Item'], ['market', 'Normal price'], ['min', 'Lowest now'], ['pct', '% of normal'],
+  items: [['name', 'Item'], ['market', 'Normal price'], ['min', 'Lowest now'], ['pct', '% of normal'],
     ['qty', 'Qty'], ['salesPerDay', 'Sales/day'], ['value', 'Gold/day'], ['snapshots', 'History']],
-  deals: [
-    ['name', 'Item'], ['unit', 'Price'], ['qty', 'Qty'], ['market', 'Normal price'], ['ratio', '% of normal'],
+  deals: [['name', 'Item'], ['unit', 'Price'], ['qty', 'Qty'], ['market', 'Normal price'], ['ratio', '% of normal'],
     ['profit', 'Profit'], ['salesPerDay', 'Sales/day']]
 };
 
-function rowsFor() {
-  if (view === 'deals') return deals;
-  const q = $('#search').value.trim().toLowerCase(), minS = +$('#minSales').value || 0;
-  return items.filter(r =>
-    (!q || String(r.id) === q || (r.name || '').toLowerCase().includes(q)) &&
-    (!$('#trusted').checked || r.trusted) &&
-    r.salesPerDay >= minS &&
-    (!$('#below').checked || (r.min && r.min < r.market)));
+// ---------- filters ----------
+const rarityOn = new Set(['u', 0, 1, 2, 3, 4, 5, 6, 7].map(String));
+function buildRarityChips() {
+  const present = new Set(items.map(r => r.quality == null || r.quality < 0 ? 'u' : String(r.quality)));
+  const keys = [0, 1, 2, 3, 4, 5, 6, 7].map(String).filter(k => present.has(k)).concat(present.has('u') ? ['u'] : []);
+  $('#rarity').innerHTML = keys.map(k => `<span class="chip ${rarityOn.has(k) ? 'on' : ''}" data-q="${k}"
+    style="color:${k === 'u' ? 'var(--qu)' : `var(--q${k})`}">${k === 'u' ? 'Unknown' : QUALITY[k]}</span>`).join('');
+}
+function fillSelect(sel, values, label) {
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">${label}</option>` + values.map(([v, t]) => `<option value="${escapeHtml(String(v))}">${escapeHtml(t)}</option>`).join('');
+  if (values.some(([v]) => String(v) === cur)) sel.value = cur;
+}
+const uniq = (arr, f) => [...new Set(arr.map(f).filter(v => v != null && v !== ''))].sort((a, b) => String(a).localeCompare(String(b)));
+function buildSelects() {
+  fillSelect($('#type'), uniq(items, r => r.type).map(t => [t, t]), 'All types');
+  const t = $('#type').value;
+  fillSelect($('#subtype'), uniq(items.filter(r => !t || r.type === t), r => r.subtype).map(s => [s, s]), 'All subtypes');
+  fillSelect($('#slot'), uniq(items, r => r.slot).map(s => [s, slotName(s)]), 'Any');
+  fillSelect($('#bind'), uniq(items, r => r.bind).map(b => [b, BIND[b] || 'Binding ' + b]), 'Any');
+}
+const num = id => { const v = $(id).value; return v === '' ? null : +v; };
+
+function passes(r, forItems) {
+  const q = $('#search').value.trim().toLowerCase();
+  if (q && String(r.id) !== q && !(r.name || '').toLowerCase().includes(q)) return false;
+  if (!rarityOn.has(r.quality == null || r.quality < 0 ? 'u' : String(r.quality))) return false;
+  if ($('#type').value && r.type !== $('#type').value) return false;
+  if ($('#subtype').value && r.subtype !== $('#subtype').value) return false;
+  if ($('#slot').value && r.slot !== $('#slot').value) return false;
+  const iMin = num('#ilvlMin'), iMax = num('#ilvlMax'), rMin = num('#reqMin'), rMax = num('#reqMax');
+  if (iMin != null && !(r.ilvl >= iMin)) return false;
+  if (iMax != null && !(r.ilvl <= iMax)) return false;
+  if (rMin != null && !(r.reqLevel >= rMin)) return false;
+  if (rMax != null && !(r.reqLevel <= rMax)) return false;
+  if ($('#bind').value !== '' && String(r.bind) !== $('#bind').value) return false;
+  if ($('#reagent').value !== '' && (r.reagent ? '1' : '0') !== $('#reagent').value) return false;
+  if ($('#stack').value !== '' && ((r.stack > 1) ? '1' : '0') !== $('#stack').value) return false;
+  if (r.salesPerDay < (+$('#minSales').value || 0)) return false;
+  if (forItems) {
+    if ($('#trusted').checked && !r.trusted) return false;
+    if ($('#below').checked && !(r.min && r.min < r.market)) return false;
+    if ($('#vendor').checked && !(r.min && r.vendor && r.min < r.vendor)) return false;
+  } else if ($('#vendor').checked && !(r.vendor && r.unit < r.vendor)) return false;
+  return true;
 }
 
+// ---------- table ----------
 function render() {
   const cols = COLS[view];
   if (!cols.some(c => c[0] === sortKey)) { sortKey = view === 'deals' ? 'profit' : 'value'; sortDir = -1; }
   $('#table thead').innerHTML = '<tr>' + cols.map(([k, l]) =>
     `<th data-k="${k}" class="${k === sortKey ? 'sorted' : ''}">${l}${k === sortKey ? (sortDir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('') + '</tr>';
-  let rows = rowsFor().slice();
+  let rows = (view === 'deals' ? deals : items).filter(r => passes(r, view === 'items'));
   rows.sort((a, b) => {
     const x = a[sortKey] ?? -Infinity, y = b[sortKey] ?? -Infinity;
     return (typeof x === 'string' || typeof y === 'string') ? sortDir * String(x).localeCompare(String(y)) : sortDir * (x - y);
   });
-  $('#count').textContent = view === 'items' ? `${rows.length.toLocaleString()} items` : '';
+  $('#count').textContent = `${rows.length.toLocaleString()} ${view === 'items' ? 'items' : 'deals'}`;
   rows = rows.slice(0, 300);
   $('#table tbody').innerHTML = rows.length ? rows.map(r => {
     const cells = view === 'items' ? [
-      name(r) + (r.trusted ? '' : ' <span class="tag">new</span>'), money(r.market), money(r.min),
+      itemCell(r) + (r.trusted ? '' : ' <span class="tag">new</span>'), money(r.market), money(r.min),
       r.pct == null ? '<span class="dim">–</span>' : `<span class="${r.pct < 100 ? 'good' : r.pct > 130 ? 'bad' : ''}">${r.pct}%</span>`,
       r.qty.toLocaleString(), r.salesPerDay, money(r.value), r.snapshots]
-    : [name(r), money(r.unit), r.qty, money(r.market), `<span class="good">${r.ratio}%</span>`, money(r.profit), r.salesPerDay];
+    : [itemCell(r), money(r.unit), r.qty, money(r.market), `<span class="good">${r.ratio}%</span>`, money(r.profit), r.salesPerDay];
     return `<tr data-id="${r.id}" class="${r.id === selected ? 'sel' : ''}">${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
-  }).join('') : `<tr><td colspan="${cols.length}" class="empty">${view === 'deals' ? 'No deals right now.' : 'No items match.'}</td></tr>`;
-  $('#itemFilters').style.display = view === 'items' ? '' : 'none';
+  }).join('') : `<tr><td colspan="${cols.length}" class="empty">${view === 'deals' ? 'No deals match.' : 'No items match.'}</td></tr>`;
 }
 
 async function load() {
@@ -134,17 +252,31 @@ async function load() {
   const last = Math.max(0, ...items.map(r => r.seen));
   $('#updated').textContent = last ? 'data ' + ago(last) : 'no data yet';
   $('#tabDeals').textContent = `Deals now (${deals.length})`;
+  buildRarityChips(); buildSelects();
   render();
   if (selected) showItem(selected);
 }
 
+// ---------- detail ----------
 async function showItem(id) {
   selected = id; render();
   const d = await api('/api/item?id=' + id);
   const pct = d.listings.length && d.market ? Math.round(d.listings[0].unit / d.market * 100) : null;
+  const props = d.quality != null ? [
+      ['Rarity', `<span style="color:${qColor(d.quality)}">${QUALITY[d.quality] ?? '?'}</span>`],
+      ['Item level', d.ilvl || '–'], ['Required level', d.reqLevel || 'none'],
+      ['Type', escapeHtml([d.type, d.subtype].filter(Boolean).join(' / ') || '–')],
+      ['Slot', escapeHtml(slotName(d.slot) || '–')], ['Stack size', d.stack],
+      ['Vendor sells for', d.vendor ? money(d.vendor) : 'can\'t be sold'], ['Binding', BIND[d.bind] ?? d.bind],
+      ['Crafting reagent', d.reagent ? 'yes' : 'no']]
+    : [['Details', '<span class="dim">not loaded yet: do a FlipScout full scan, then /reload</span>']];
   $('#detail').innerHTML = `
-    <h2>${d.name ? escapeHtml(d.name) : 'Item ' + d.id}</h2>
-    <div class="dim">id ${d.id} · <a href="https://www.wowhead.com/forever/item=${d.id}" target="_blank">Wowhead</a></div>
+    <div class="title" style="color:${qColor(d.quality)}">
+      <img src="/icon?id=${d.id}" alt="">
+      <div><h2>${d.name ? escapeHtml(d.name) : 'Item ' + d.id}</h2>
+      <div class="dim">id ${d.id} · <a href="https://www.wowhead.com/forever/item=${d.id}" target="_blank">Wowhead</a></div></div>
+    </div>
+    <div class="props">${props.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('')}</div>
     <div class="stats">
       <div class="stat"><span class="dim">Normal price</span><b>${money(d.market)}</b></div>
       <div class="stat"><span class="dim">Lowest now</span><b>${d.listings.length ? money(d.listings[0].unit) : '–'}${pct ? ` <span class="${pct < 100 ? 'good' : 'dim'}" style="font-size:12px">${pct}%</span>` : ''}</b></div>
@@ -153,19 +285,20 @@ async function showItem(id) {
       <div class="stat"><span class="dim">For sale</span><b>${d.listings.reduce((a, l) => a + l.qty, 0).toLocaleString()}</b></div>
       <div class="stat"><span class="dim">Snapshots</span><b>${d.snapshots ?? 0}</b></div>
     </div>
-    <h3>Price history</h3><canvas id="chart"></canvas>
+    <h3>Price history <button class="linkbtn" id="expand">Expand ⤢</button></h3><canvas id="chart"></canvas>
     <h3>Estimated sales per day</h3><canvas id="sales"></canvas>
     <h3>Current listings (from last API snapshot)</h3>
     <table><thead><tr><th>Price</th><th>Qty</th><th>Time left</th></tr></thead><tbody>
       ${d.listings.map(l => `<tr><td class="${d.market && l.unit <= d.market * d.dealRatio ? 'good' : ''}">${money(l.unit)}</td><td>${l.qty}</td><td class="dim">${l.timeLeft}</td></tr>`).join('') || '<tr><td colspan="3" class="dim">None</td></tr>'}
     </tbody></table>`;
   drawCharts(d);
+  $('#expand').onclick = () => openBig(d);
 }
 
 function drawCharts(d) {
-  if (!window.Chart) { $('#chart').outerHTML = '<div class="dim">Chart library could not load (offline?).</div>'; return; }
+  if (!window.Chart) { $('#chart').outerHTML = '<div class="dim">Chart library could not load.</div>'; return; }
   const fmtT = v => new Date(v * 1000).toLocaleString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
-  const gold = v => (v / 10000).toLocaleString(undefined, { maximumFractionDigits: 2 }) + 'g';
+  const gold = goldTxt;
   const base = { responsive:true, animation:false, plugins:{ legend:{ labels:{ color:'#8a919c', boxWidth:12 } } },
     scales:{ y:{ ticks:{ color:'#8a919c' }, grid:{ color:'#2a2e36' } } } };
   chart?.destroy(); salesChart?.destroy();
@@ -173,8 +306,9 @@ function drawCharts(d) {
       { label:'Lowest', data:d.history.map(h => ({ x:h[0], y:h[1] })), borderColor:'#5aa2e8', backgroundColor:'#5aa2e8',
         pointRadius:d.history.map(h => h[4] ? 3 : 0), stepped:true, borderWidth:1.5 },
       { label:'Market (cheapest 15%)', data:d.history.map(h => ({ x:h[0], y:h[2] })), borderColor:'#e8c35a', backgroundColor:'#e8c35a', pointRadius:0, borderWidth:1.5 },
-      ...(d.market ? [{ label:'Deal threshold', data:d.history.length ? [{ x:d.history[0][0], y:d.market * d.dealRatio }, { x:d.history.at(-1)[0], y:d.market * d.dealRatio }] : [],
-        borderColor:'#4cc38a', borderDash:[4, 4], pointRadius:0, borderWidth:1 }] : [])
+      ...(d.market ? [{ label:'Normal price', data:hline(d, d.market), borderColor:'#8a919c', borderDash:[6, 4], pointRadius:0, borderWidth:1 },
+        { label:'Deal threshold', data:hline(d, d.market * d.dealRatio), borderColor:'#4cc38a', borderDash:[4, 4], pointRadius:0, borderWidth:1 }] : []),
+      ...(d.vendor ? [{ label:'Vendor price', data:hline(d, d.vendor), borderColor:'#e5645c', borderDash:[2, 3], pointRadius:0, borderWidth:1 }] : [])
     ] },
     options:{ ...base, parsing:false, scales:{ ...base.scales,
       x:{ type:'linear', ticks:{ color:'#8a919c', callback:fmtT, maxTicksLimit:5 }, grid:{ color:'#2a2e36' } },
@@ -186,13 +320,193 @@ function drawCharts(d) {
     options:{ ...base, plugins:{ legend:{ display:false } }, scales:{ ...base.scales, x:{ ticks:{ color:'#8a919c' }, grid:{ display:false } } } } });
 }
 
+// horizontal reference line across the item's history
+function hline(d, y) {
+  return d.history.length ? [{ x:d.history[0][0], y }, { x:d.history.at(-1)[0], y }] : [];
+}
+
+// ---------- big chart ----------
+if (window.Chart && window.ChartZoom) Chart.register(window.ChartZoom);
+let big, bigItem;
+const SERIES = [
+  { key:'low',    label:'Lowest',               color:'#5aa2e8', on:true },
+  { key:'mkt',    label:'Market (cheapest 15%)', color:'#e8c35a', on:true },
+  { key:'ma',     label:'24 h average',          color:'#f0a040', on:true },
+  { key:'normal', label:'Normal price',          color:'#8a919c', on:true },
+  { key:'deal',   label:'Deal threshold',        color:'#4cc38a', on:true },
+  { key:'vendor', label:'Vendor price',          color:'#e5645c', on:true },
+  { key:'qty',    label:'Quantity for sale',     color:'#7d6bd6', on:true },
+  { key:'sales',  label:'Sales',                 color:'#4cc38a', on:true },
+];
+const seriesOn = Object.fromEntries(SERIES.map(s => [s.key, s.on]));
+const fmtT = v => new Date(v * 1000).toLocaleString([], { weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+// plain-text coins for axes and tooltips: 12g 34s / 34s 10c / 56c
+const goldTxt = v => {
+  if (v == null) return '–';
+  v = Math.round(v); const g = Math.floor(v / 10000), sv = Math.floor(v / 100) % 100, c = v % 100;
+  return g ? `${g.toLocaleString()}g${sv ? ' ' + sv + 's' : ''}` : sv ? `${sv}s${c ? ' ' + c + 'c' : ''}` : `${c}c`;
+};
+const fmtShort = v => new Date(v * 1000).toLocaleString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+
+// 24 h moving average of the market price (time-based window, so gaps don't distort it)
+function movingAvg(h, win = 86400) {
+  const out = []; let j = 0, sum = 0;
+  for (let i = 0; i < h.length; i++) {
+    sum += h[i][2];
+    while (h[i][0] - h[j][0] > win) { sum -= h[j][2]; j++; }
+    out.push({ x:h[i][0], y:sum / (i - j + 1) });
+  }
+  return out;
+}
+
+function openBig(d) {
+  bigItem = d;
+  $('#bigTitle').innerHTML = `<span style="color:${qColor(d.quality)};display:flex;align-items:center;gap:10px">
+    <img src="/icon?id=${d.id}" alt="">${d.name ? escapeHtml(d.name) : 'Item ' + d.id}${d.ilvl ? ` <span class="ilvl">${d.ilvl}</span>` : ''}</span>`;
+  $('#bigSeries').innerHTML = SERIES.filter(s => (s.key !== 'vendor' || d.vendor) && (!['normal','deal'].includes(s.key) || d.market))
+    .map(s => `<span class="chip ${seriesOn[s.key] ? 'on' : ''}" data-s="${s.key}" style="color:${s.color}"><i style="background:${s.color}"></i>${s.label}</span>`).join('');
+  $('#big').classList.add('open');
+  drawBig();
+}
+
+function drawBig() {
+  const d = bigItem, h = d.history;
+  big?.destroy();
+  if (!window.Chart || !h.length) { $('#bigStats').innerHTML = '<div class="dim">No history yet.</div>'; return; }
+  const first = h[0][0], last = h.at(-1)[0];
+  const ref = (key, label, y, color, dash) => ({ key, label, data:[{ x:first, y }, { x:last, y }], borderColor:color,
+    borderDash:dash, pointRadius:0, borderWidth:1.2, yAxisID:'price', order:5 });
+  const sets = [
+    { key:'low', label:'Lowest', data:h.map(r => ({ x:r[0], y:r[1] })), borderColor:'#5aa2e8', backgroundColor:'#5aa2e8',
+      stepped:'before', borderWidth:2, yAxisID:'price', order:1,
+      pointRadius:h.map(r => r[4] ? 4 : 2), pointStyle:h.map(r => r[4] ? 'triangle' : 'circle'), pointHoverRadius:6 },
+    { key:'mkt', label:'Market (cheapest 15%)', data:h.map(r => ({ x:r[0], y:r[2] })), borderColor:'#e8c35a', backgroundColor:'#e8c35a',
+      borderWidth:1.8, pointRadius:0, pointHoverRadius:5, yAxisID:'price', order:2 },
+    { key:'ma', label:'24 h average', data:movingAvg(h), borderColor:'#f0a040', borderDash:[5, 4], borderWidth:1.5, pointRadius:0, yAxisID:'price', order:3 },
+    ...(d.market ? [ref('normal', 'Normal price', d.market, '#8a919c', [6, 4]), ref('deal', 'Deal threshold', d.market * d.dealRatio, '#4cc38a', [4, 4])] : []),
+    ...(d.vendor ? [ref('vendor', 'Vendor price', d.vendor, '#e5645c', [2, 3])] : []),
+    { key:'qty', label:'Quantity for sale', data:h.map(r => ({ x:r[0], y:r[3] })), borderColor:'rgba(125,107,214,.9)',
+      backgroundColor:'rgba(125,107,214,.12)', fill:'origin', borderWidth:1, pointRadius:0, yAxisID:'units', order:8, stepped:'before' },
+    { key:'sales', type:'bar', label:'Sales', data:(d.salesBySnapshot || []).map(s => ({ x:s[0], y:s[1] })),
+      backgroundColor:'rgba(76,195,138,.55)', barThickness:6, yAxisID:'units', order:9 },
+  ].filter(ds => seriesOn[ds.key]);
+
+  big = new Chart($('#bigChart'), {
+    type:'line', data:{ datasets:sets },
+    options:{
+      responsive:true, maintainAspectRatio:false, animation:false, parsing:false,
+      interaction:{ mode:'nearest', axis:'x', intersect:false },
+      scales:{
+        x:{ type:'linear', min:first, max:last, ticks:{ color:'#8a919c', callback:v => fmtT(v), maxTicksLimit:8 }, grid:{ color:'#2a2e36' } },
+        price:{ position:'left', ticks:{ color:'#8a919c', callback:goldTxt }, grid:{ color:'#2a2e36' }, title:{ display:true, text:'Price', color:'#8a919c' } },
+        units:{ position:'right', beginAtZero:true, ticks:{ color:'#8a919c' }, grid:{ display:false }, title:{ display:true, text:'Units', color:'#8a919c' },
+          display:seriesOn.qty || seriesOn.sales },
+      },
+      plugins:{
+        legend:{ display:false },
+        tooltip:{
+          // one tooltip per moment, built from the snapshot closest to the cursor
+          filter:(item, i) => i === 0,
+          callbacks:{
+            title:items => fmtT(items[0].parsed.x),
+            label:item => snapshotLines(item.parsed.x),
+          },
+          bodyFont:{ family:'ui-monospace, Consolas, monospace', size:12 }, padding:10, displayColors:false,
+        },
+        zoom:{
+          zoom:{ wheel:{ enabled:true }, drag:{ enabled:true, backgroundColor:'rgba(90,162,232,.15)', borderColor:'#5aa2e8', borderWidth:1 },
+                 mode:'x', onZoomComplete:() => bigStats() },
+          pan:{ enabled:true, mode:'x', modifierKey:'shift', onPanComplete:() => bigStats() },
+          limits:{ x:{ min:first, max:last, minRange:1800 } },
+        },
+      },
+    },
+  });
+  bigStats();
+}
+
+// tooltip lines for the snapshot nearest to time x
+function snapshotLines(x) {
+  const d = bigItem, h = d.history;
+  let best = h[0]; for (const r of h) if (Math.abs(r[0] - x) < Math.abs(best[0] - x)) best = r;
+  const sold = (d.salesBySnapshot || []).find(s => s[0] === best[0]);
+  const pct = d.market ? Math.round(best[1] / d.market * 100) : null;
+  const lines = [
+    `Lowest        ${goldTxt(best[1])}${pct != null ? `  (${pct}% of normal)` : ''}`,
+    `Market        ${goldTxt(best[2])}`,
+    `For sale      ${best[3].toLocaleString()} units in ${best[5] ?? '?'} listings`,
+  ];
+  if (sold) lines.push(`Sold          ~${sold[1]} since previous scan`);
+  if (d.market && best[1] <= d.market * d.dealRatio) lines.push(`★ deal price (≤ ${goldTxt(d.market * d.dealRatio)})`);
+  if (d.vendor && best[1] < d.vendor) lines.push(`★ below vendor price (${goldTxt(d.vendor)})`);
+  lines.push(best[4] ? 'Source        FlipScout full scan' : 'Source        hourly API scan');
+  return lines;
+}
+
+// stats for the period currently visible
+function bigStats() {
+  const d = bigItem, x = big.scales.x;
+  const h = d.history.filter(r => r[0] >= x.min && r[0] <= x.max);
+  if (!h.length) { $('#bigStats').innerHTML = '<div class="dim">No snapshots in this period.</div>'; return; }
+  const lows = h.map(r => r[1]), avg = lows.reduce((a, b) => a + b, 0) / lows.length;
+  const sd = Math.sqrt(lows.reduce((a, b) => a + (b - avg) ** 2, 0) / lows.length);
+  const change = (h.at(-1)[1] - h[0][1]) / h[0][1] * 100;
+  const sold = (d.salesBySnapshot || []).filter(s => s[0] >= x.min && s[0] <= x.max).reduce((a, s) => a + s[1], 0);
+  const hours = Math.max(1, (x.max - x.min) / 3600);
+  const cells = [
+    ['Period', `${fmtShort(x.min)} → ${fmtShort(x.max)}`],
+    ['Lowest min', money(Math.min(...lows))], ['Lowest max', money(Math.max(...lows))], ['Lowest avg', money(avg)],
+    ['Change', `<span class="${change < 0 ? 'good' : change > 0 ? 'bad' : ''}">${change > 0 ? '+' : ''}${change.toFixed(1)}%</span>`],
+    ['Volatility', avg ? `${(sd / avg * 100).toFixed(1)}%` : '–'],
+    ['Sold (est.)', `${sold.toLocaleString()} · ${(sold / hours * 24).toFixed(1)}/day`],
+    ['Snapshots', `${h.length} <span class="dim" style="font-size:11px">(${h.filter(r => r[4]).length} addon)</span>`],
+  ];
+  $('#bigStats').innerHTML = cells.map(([k, v]) => `<div class="stat"><span class="dim">${k}</span><b>${v}</b></div>`).join('');
+}
+
+$('#bigRange').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !big) return;
+  document.querySelectorAll('#bigRange button').forEach(x => x.classList.toggle('on', x === b));
+  const r = +b.dataset.r, h = bigItem.history, first = h[0][0], last = h.at(-1)[0];
+  big.zoomScale('x', { min: r ? Math.max(first, last - r) : first, max: last }, 'none');
+  bigStats();
+});
+$('#bigReset').onclick = () => { big?.resetZoom('none'); document.querySelectorAll('#bigRange button').forEach(x => x.classList.toggle('on', x.dataset.r === '0')); bigStats(); };
+$('#bigSeries').addEventListener('click', e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  seriesOn[c.dataset.s] = !seriesOn[c.dataset.s]; c.classList.toggle('on');
+  const x = big ? { min:big.scales.x.min, max:big.scales.x.max } : null;
+  drawBig();
+  if (x) { big.zoomScale('x', x, 'none'); bigStats(); }
+});
+$('#bigClose').onclick = () => $('#big').classList.remove('open');
+$('#big').addEventListener('click', e => { if (e.target.id === 'big') $('#big').classList.remove('open'); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#big').classList.remove('open'); });
+
+// ---------- events ----------
 $('#table').addEventListener('click', e => {
   const th = e.target.closest('th');
   if (th) { const k = th.dataset.k; sortDir = k === sortKey ? -sortDir : (k === 'name' ? 1 : -1); sortKey = k; render(); return; }
   const tr = e.target.closest('tr[data-id]');
   if (tr) showItem(+tr.dataset.id);
 });
-['#search', '#trusted', '#minSales', '#below'].forEach(s => $(s).addEventListener('input', render));
+$('#rarity').addEventListener('click', e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  const k = c.dataset.q;
+  if (e.ctrlKey || e.metaKey) { rarityOn.clear(); rarityOn.add(k); }   // ctrl+click: only this rarity
+  else rarityOn.has(k) ? rarityOn.delete(k) : rarityOn.add(k);
+  buildRarityChips(); render();
+});
+$('#type').addEventListener('change', () => { $('#subtype').value = ''; buildSelects(); render(); });
+['#search', '#subtype', '#slot', '#ilvlMin', '#ilvlMax', '#reqMin', '#reqMax', '#bind', '#reagent', '#stack',
+ '#minSales', '#trusted', '#below', '#vendor'].forEach(s => $(s).addEventListener('input', render));
+$('#moreBtn').onclick = () => { $('#more').classList.toggle('open'); $('#moreBtn').textContent = $('#more').classList.contains('open') ? 'Fewer filters ▴' : 'More filters ▾'; };
+$('#reset').onclick = () => {
+  document.querySelectorAll('#list input[type=search], #list input[type=number], #list select').forEach(el => el.value = el.id === 'minSales' ? '0' : '');
+  document.querySelectorAll('#list input[type=checkbox]').forEach(el => el.checked = false);
+  ['u', 0, 1, 2, 3, 4, 5, 6, 7].forEach(k => rarityOn.add(String(k)));
+  buildRarityChips(); buildSelects(); render();
+};
 $('#tabItems').onclick = () => { view = 'items'; $('#tabItems').classList.add('on'); $('#tabDeals').classList.remove('on'); render(); };
 $('#tabDeals').onclick = () => { view = 'deals'; $('#tabDeals').classList.add('on'); $('#tabItems').classList.remove('on'); render(); };
 $('#house').onchange = () => { house = $('#house').value; selected = null; load(); };

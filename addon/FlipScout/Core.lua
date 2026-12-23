@@ -38,6 +38,23 @@ local function itemName(itemID)
   return name, link
 end
 
+-- Saves the item's name and details for ah-scanner's dashboard. Returns false if the client
+-- doesn't have the item cached yet. Info string fields, "^"-separated:
+-- quality^itemLevel^requiredLevel^classID^subclassID^type^subtype^equipSlot^stackSize^vendorSellPrice^bindType^isReagent^iconFileID
+local function saveItemInfo(itemID)
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  local name, _, quality, ilvl, minLevel, itype, isub, stack, equipLoc, tex, sell, classID, subclassID, bind, _, _, reagent = get(itemID)
+  if not name then return false end
+  FlipScoutLog = FlipScoutLog or {}
+  FlipScoutLog.names = FlipScoutLog.names or {}
+  FlipScoutLog.info = FlipScoutLog.info or {}
+  FlipScoutLog.names[itemID] = name
+  FlipScoutLog.info[itemID] = table.concat({ quality or -1, ilvl or 0, minLevel or 0, classID or -1, subclassID or -1,
+    (itype or ""):gsub("%^", ""), (isub or ""):gsub("%^", ""), equipLoc or "", stack or 1, sell or 0, bind or 0,
+    reagent and 1 or 0, tex or 0 }, "^")
+  return true
+end
+
 local function houseData()
   local d = FlipScoutData
   if type(d) ~= "table" or type(d.houses) ~= "table" then return nil end
@@ -231,14 +248,11 @@ local function saveScanSummary(byItem)
     parts[#parts + 1] = string.format("%d,%d,%d,%d,%d", itemID, ls[1][1], math.floor(cost / taken), total, #ls)
   end
   FlipScoutLog = FlipScoutLog or {}
-  -- item names for the dashboard (ah-scanner only knows ids); only items the client has cached
-  FlipScoutLog.names = FlipScoutLog.names or {}
+  -- item names and details for the dashboard (ah-scanner only knows ids)
+  FlipScoutLog.info = FlipScoutLog.info or {}
   for itemID in pairs(byItem) do
-    if not FlipScoutLog.names[itemID] then
-      local name = itemName(itemID)
-      if name then
-        FlipScoutLog.names[itemID] = name
-      elseif C_Item and C_Item.RequestLoadItemDataByID then
+    if not FlipScoutLog.info[itemID] then
+      if not saveItemInfo(itemID) and C_Item and C_Item.RequestLoadItemDataByID then
         pendingNames[itemID] = true
         C_Item.RequestLoadItemDataByID(itemID) -- answer comes as GET_ITEM_INFO_RECEIVED
       end
@@ -418,8 +432,7 @@ FS:SetScript("OnEvent", function(_, event, ...)
     local itemID, ok = ...
     if itemID and pendingNames[itemID] then
       pendingNames[itemID] = nil
-      local name = ok and itemName(itemID)
-      if name and FlipScoutLog and FlipScoutLog.names then FlipScoutLog.names[itemID] = name end
+      if ok then saveItemInfo(itemID) end
     end
   end
 end)
