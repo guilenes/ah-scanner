@@ -60,6 +60,21 @@
   a { color:var(--accent); }
   .empty { color:var(--dim); padding:40px 0; text-align:center; }
   #detail canvas { max-height:220px; }
+  /* best in slot */
+  .bis { font-size:11px; border-radius:4px; padding:0 5px; white-space:nowrap; }
+  .bis.r1 { color:#14161a; background:var(--gold); font-weight:600; }
+  .bis.rn { color:var(--gold); border:1px solid rgba(232,195,90,.5); }
+  #specWrap { position:relative; }
+  #specPanel { display:none; position:absolute; right:0; top:34px; width:560px; max-height:70vh; overflow:auto; background:var(--panel);
+    border:1px solid var(--line); border-radius:8px; padding:12px 14px; z-index:30; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+  #specPanel.open { display:block; }
+  #specPanel .cls { display:grid; grid-template-columns:90px 1fr; gap:4px 10px; padding:5px 0; border-bottom:1px solid var(--line); }
+  #specPanel .cls b { font-weight:500; color:var(--dim); }
+  #specPanel label { margin-right:12px; white-space:nowrap; }
+  .bisList { font-size:13px; }
+  .bisList div { padding:2px 0; }
+  .bisList .mine { color:var(--text); }
+  .bisList .other { color:var(--dim); }
   h3 .linkbtn { float:right; text-transform:none; letter-spacing:0; font-size:12px; }
   /* big chart */
   #big { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:20; display:none; align-items:center; justify-content:center; }
@@ -88,6 +103,7 @@
   <div class="tabs"><button id="tabItems" class="on">Items</button><button id="tabDeals">Deals now</button></div>
   <div class="spacer"></div>
   <span class="dim" id="updated"></span>
+  <div id="specWrap"><button class="btn" id="specBtn">My specs</button><div id="specPanel"></div></div>
   <label class="dim">House <select id="house"></select></label>
 </header>
 <main>
@@ -97,6 +113,7 @@
       <div class="chips" id="rarity"></div>
       <select id="type"><option value="">All types</option></select>
       <select id="subtype"><option value="">All subtypes</option></select>
+      <label><input type="checkbox" id="bisOnly"> Only BiS for my specs</label>
       <button class="linkbtn" id="moreBtn">More filters ▾</button>
       <button class="linkbtn" id="reset">Reset</button>
       <span class="dim" id="count"></span>
@@ -144,7 +161,7 @@ const SLOTS = { INVTYPE_HEAD:'Head', INVTYPE_NECK:'Neck', INVTYPE_SHOULDER:'Shou
   INVTYPE_2HWEAPON:'Two-hand', INVTYPE_WEAPONMAINHAND:'Main hand', INVTYPE_WEAPONOFFHAND:'Off hand', INVTYPE_HOLDABLE:'Held in off-hand',
   INVTYPE_RANGED:'Ranged', INVTYPE_RANGEDRIGHT:'Ranged', INVTYPE_THROWN:'Thrown', INVTYPE_RELIC:'Relic', INVTYPE_TABARD:'Tabard',
   INVTYPE_BAG:'Bag', INVTYPE_QUIVER:'Quiver', INVTYPE_AMMO:'Ammo' };
-const slotName = s => !s ? '' : (SLOTS[s] || s.replace('INVTYPE_', '').toLowerCase());
+const slotName = s => !s || s.includes('NON_EQUIP') ? '' : (SLOTS[s] || s.replace('INVTYPE_', '').toLowerCase());
 const qColor = q => q == null || q < 0 ? 'var(--qu)' : `var(--q${q})`;
 
 function money(c) {
@@ -161,11 +178,40 @@ const escapeHtml = s => s.replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':
 const ago = ts => { if (!ts) return ''; const m = Math.round((Date.now()/1000 - ts) / 60); return m < 60 ? `${m} min ago` : `${Math.round(m/60)} h ago`; };
 const api = p => fetch(p + (p.includes('?') ? '&' : '?') + 'house=' + house).then(r => r.json());
 
-// icon + name in rarity colour + item level: shown on every line
+// ---------- best in slot ----------
+let bis = { specs:[], items:{} };
+let mySpecs = new Set();
+try { mySpecs = new Set(JSON.parse(localStorage.getItem('mySpecs') || '[]')); } catch (e) { }
+const saveSpecs = () => { try { localStorage.setItem('mySpecs', JSON.stringify([...mySpecs])); } catch (e) { } };
+const specName = k => (bis.specs.find(s => s.key === k) || {}).name || k;
+// best entry of this item among my specs: [specKey, slot, rank] or null
+function myBis(id) {
+  let best = null;
+  for (const e of bis.items[id] || []) if (mySpecs.has(e[0]) && (!best || e[2] < best[2])) best = e;
+  return best;
+}
+function bisBadge(id) {
+  const b = myBis(id); if (!b) return '';
+  const all = (bis.items[id] || []).filter(e => mySpecs.has(e[0])).map(e => `${specName(e[0])}: ${e[1]} #${e[2]}`).join('\n');
+  return `<span class="bis ${b[2] === 1 ? 'r1' : 'rn'}" title="${escapeHtml(all)}">${b[2] === 1 ? 'BiS' : '#' + b[2]} ${escapeHtml(b[1])}</span>`;
+}
+function buildSpecPanel() {
+  const byClass = {};
+  bis.specs.forEach(s => (byClass[s.class] = byClass[s.class] || []).push(s));
+  const phase = bis.specs[0]?.phase;
+  $('#specPanel').innerHTML = !bis.specs.length
+    ? '<div class="dim">No BiS lists found. Is AtlasLootClassic_BiS installed next to FlipScout?</div>'
+    : `<div class="dim" style="margin-bottom:6px">Lists from AtlasLoot Forever BiS${phase ? ' · ' + escapeHtml(phase) : ''}. Rank 1 = best in slot, 2–6 = alternatives.</div>` +
+      Object.keys(byClass).sort().map(c => `<div class="cls"><b>${escapeHtml(c)}</b><div>${byClass[c].map(s =>
+        `<label><input type="checkbox" data-spec="${escapeHtml(s.key)}" ${mySpecs.has(s.key) ? 'checked' : ''}> ${escapeHtml(s.name.replace(c + ' ', ''))}</label>`).join('')}</div></div>`).join('');
+  $('#specBtn').textContent = mySpecs.size ? `My specs (${mySpecs.size})` : 'My specs';
+}
+
+// icon + name in rarity colour + item level (+ BiS badge for my specs): shown on every line
 const itemCell = r => `<span class="item" style="color:${qColor(r.quality)}">
   <img loading="lazy" src="/icon?id=${r.id}" alt="">
   <span>${r.name ? escapeHtml(r.name) : `<span class="dim">item ${r.id}</span>`}</span>
-  ${r.ilvl ? `<span class="ilvl">${r.ilvl}</span>` : ''}</span>`;
+  ${r.ilvl ? `<span class="ilvl">${r.ilvl}</span>` : ''}${bisBadge(r.id)}</span>`;
 
 const COLS = {
   items: [['name', 'Item'], ['market', 'Normal price'], ['min', 'Lowest now'], ['pct', '% of normal'],
@@ -192,7 +238,7 @@ function buildSelects() {
   fillSelect($('#type'), uniq(items, r => r.type).map(t => [t, t]), 'All types');
   const t = $('#type').value;
   fillSelect($('#subtype'), uniq(items.filter(r => !t || r.type === t), r => r.subtype).map(s => [s, s]), 'All subtypes');
-  fillSelect($('#slot'), uniq(items, r => r.slot).map(s => [s, slotName(s)]), 'Any');
+  fillSelect($('#slot'), uniq(items, r => slotName(r.slot) ? r.slot : '').map(s => [s, slotName(s)]), 'Any');
   fillSelect($('#bind'), uniq(items, r => r.bind).map(b => [b, BIND[b] || 'Binding ' + b]), 'Any');
 }
 const num = id => { const v = $(id).value; return v === '' ? null : +v; };
@@ -201,6 +247,7 @@ function passes(r, forItems) {
   const q = $('#search').value.trim().toLowerCase();
   if (q && String(r.id) !== q && !(r.name || '').toLowerCase().includes(q)) return false;
   if (!rarityOn.has(r.quality == null || r.quality < 0 ? 'u' : String(r.quality))) return false;
+  if ($('#bisOnly').checked && !myBis(r.id)) return false;
   if ($('#type').value && r.type !== $('#type').value) return false;
   if ($('#subtype').value && r.subtype !== $('#subtype').value) return false;
   if ($('#slot').value && r.slot !== $('#slot').value) return false;
@@ -277,6 +324,10 @@ async function showItem(id) {
       <div class="dim">id ${d.id} · <a href="https://www.wowhead.com/forever/item=${d.id}" target="_blank">Wowhead</a></div></div>
     </div>
     <div class="props">${props.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('')}</div>
+    ${(bis.items[d.id] || []).length ? `<h3>Best in slot</h3><div class="bisList">${(bis.items[d.id] || [])
+      .slice().sort((a, b) => (mySpecs.has(b[0]) - mySpecs.has(a[0])) || a[2] - b[2])
+      .map(e => `<div class="${mySpecs.has(e[0]) ? 'mine' : 'other'}">${e[2] === 1 ? '<span class="bis r1">BiS</span>' : `<span class="bis rn">#${e[2]}</span>`}
+        ${escapeHtml(specName(e[0]))} · ${escapeHtml(e[1])}${mySpecs.has(e[0]) ? '' : ''}</div>`).join('')}</div>` : ''}
     <div class="stats">
       <div class="stat"><span class="dim">Normal price</span><b>${money(d.market)}</b></div>
       <div class="stat"><span class="dim">Lowest now</span><b>${d.listings.length ? money(d.listings[0].unit) : '–'}${pct ? ` <span class="${pct < 100 ? 'good' : 'dim'}" style="font-size:12px">${pct}%</span>` : ''}</b></div>
@@ -497,6 +548,15 @@ $('#rarity').addEventListener('click', e => {
   else rarityOn.has(k) ? rarityOn.delete(k) : rarityOn.add(k);
   buildRarityChips(); render();
 });
+$('#specBtn').onclick = e => { e.stopPropagation(); $('#specPanel').classList.toggle('open'); };
+$('#specPanel').addEventListener('click', e => e.stopPropagation());
+document.addEventListener('click', () => $('#specPanel').classList.remove('open'));
+$('#specPanel').addEventListener('change', e => {
+  const k = e.target.dataset.spec; if (!k) return;
+  e.target.checked ? mySpecs.add(k) : mySpecs.delete(k);
+  saveSpecs(); buildSpecPanel(); render(); if (selected) showItem(selected);
+});
+$('#bisOnly').addEventListener('input', render);
 $('#type').addEventListener('change', () => { $('#subtype').value = ''; buildSelects(); render(); });
 ['#search', '#subtype', '#slot', '#ilvlMin', '#ilvlMax', '#reqMin', '#reqMax', '#bind', '#reagent', '#stack',
  '#minSales', '#trusted', '#below', '#vendor'].forEach(s => $(s).addEventListener('input', render));
@@ -515,6 +575,8 @@ $('#house').onchange = () => { house = $('#house').value; selected = null; load(
   const houses = await fetch('/api/houses').then(r => r.json());
   $('#house').innerHTML = houses.map(h => `<option>${h}</option>`).join('');
   house = houses[0];
+  try { bis = await fetch('/api/bis').then(r => r.json()); } catch (e) { }
+  buildSpecPanel();
   await load();
   setInterval(load, 5 * 60 * 1000);
 })();

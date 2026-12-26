@@ -32,6 +32,7 @@ import java.util.Map;
  *   GET /api/items?house=  every item: normal price, lowest now, quantity, sales/day, history depth
  *   GET /api/item?house=&id=  one item: price history, sales per day, current listings
  *   GET /api/deals?house=  current deals (same rules as the alerts)
+ *   GET /api/bis           best-in-slot lists of every spec (from the AtlasLoot BiS addon)
  *   GET /icon?id=          the item's icon (Blizzard item media, cached in icons.properties)
  */
 public final class WebServer {
@@ -43,6 +44,9 @@ public final class WebServer {
     /** itemId -> icon URL, or "" when Blizzard has none. Kept outside ah.db, which sync replaces. */
     private final java.util.concurrent.ConcurrentHashMap<Integer, String> icons = new java.util.concurrent.ConcurrentHashMap<>();
     private final Path iconFile;
+    private final BisData bis;
+    /** At most this many icon downloads from Blizzard at once. */
+    private final java.util.concurrent.Semaphore iconSlots = new java.util.concurrent.Semaphore(6);
 
     private record CachedItems(long version, List<Map<String, Object>> rows, Map<Integer, ItemValue> values) {}
 
@@ -50,6 +54,7 @@ public final class WebServer {
         this.cfg = cfg;
         this.c = DriverManager.getConnection("jdbc:sqlite:" + cfg.dbPath);
         this.blizzard = new BlizzardClient(cfg);
+        this.bis = new BisData(cfg.bisPath.isEmpty() ? null : Path.of(cfg.bisPath));
         this.iconFile = Path.of(cfg.dbPath).toAbsolutePath().resolveSibling("icons.properties");
         if (Files.exists(iconFile)) {
             java.util.Properties p = new java.util.Properties();
@@ -61,8 +66,8 @@ public final class WebServer {
     public void start() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", cfg.webPort), 0);
         server.createContext("/", this::handle);
-        // several threads so icon downloads don't block the page; database access is synchronized
-        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
+        // plenty of threads so icon downloads never hold up the page; database access is synchronized
+        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(32));
         server.start();
     }
 
@@ -78,6 +83,7 @@ public final class WebServer {
                 case "/chart-zoom.js" -> resource(ex, "/web/chartjs-plugin-zoom.min.js", "text/javascript; charset=utf-8");
                 case "/api/houses" -> send(ex, 200, json.writeValueAsString(cfg.houseIds));
                 case "/icon" -> icon(ex, Integer.parseInt(q.get("id")));
+                case "/api/bis" -> send(ex, 200, json.writeValueAsString(bis.get()));
                 case "/api/items" -> { String b; synchronized (this) { b = json.writeValueAsString(items(house).rows()); } send(ex, 200, b); }
                 case "/api/item" -> { String b; synchronized (this) { b = json.writeValueAsString(item(house, Integer.parseInt(q.get("id")))); } send(ex, 200, b); }
                 case "/api/deals" -> { String b; synchronized (this) { b = json.writeValueAsString(deals(house)); } send(ex, 200, b); }
@@ -278,10 +284,15 @@ public final class WebServer {
         String url = icons.get(id);
         if (url == null) {
             try {
-                String found = blizzard.itemIconUrl(id);
-                url = found == null ? "" : found;
+                if (!iconSlots.tryAcquire(15, java.util.concurrent.TimeUnit.SECONDS)) throw new IOException("busy");
+                try {
+                    String found = blizzard.itemIconUrl(id);
+                    url = found == null ? "" : found;
+                } finally {
+                    iconSlots.release();
+                }
             } catch (Exception e) {
-                url = null; // network error: try again next time
+                url = null; // network error or busy: placeholder now, try again next time
             }
             if (url != null) {
                 icons.put(id, url);

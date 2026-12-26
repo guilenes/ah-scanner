@@ -11,7 +11,7 @@ import java.util.Properties;
 /** Reads config.properties. */
 public final class Config {
     public final String clientId, clientSecret, region, dbPath, discordWebhook, addonDataPath, addonSavedVariablesPath,
-            githubRepo, githubToken;
+            githubRepo, githubToken, bisPath;
     public final int rulesetId, pollMinutes, historyDays, historyMinSnapshots, webPort, retentionDays, syncMinutes;
     public final List<Integer> houseIds;
     public final double dealRatio, dealMinProfitGold, dealMinSalesPerDay, ahCut;
@@ -38,6 +38,14 @@ public final class Config {
         githubRepo = p.getProperty("github.repo", "").trim();
         githubToken = p.getProperty("github.token", "").trim();
         syncMinutes = Integer.parseInt(p.getProperty("sync.minutes", "15").trim());
+        // BiS lists: AtlasLoot Forever BiS addon file; by default next to FlipScout in the AddOns folder
+        String bis = p.getProperty("bis.path", "").trim();
+        if (bis.isEmpty() && !addonDataPath.isEmpty()) {
+            java.nio.file.Path addons = java.nio.file.Path.of(addonDataPath).getParent();
+            if (addons != null && addons.getParent() != null)
+                bis = addons.getParent().resolve("AtlasLootClassic_BiS").resolve("bisDB.lua").toString();
+        }
+        bisPath = bis;
     }
 
     public static Config load(Path path) throws IOException {
