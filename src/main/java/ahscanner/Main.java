@@ -31,8 +31,6 @@ public final class Main {
     private final Database db;
     private final Notifier notifier;
     private final AddonImporter importer;
-    /** Sales are only estimated between snapshots closer than this (the API updates hourly). */
-    private static final long MAX_GAP_SEC = 150 * 60;
 
     private Main(Config cfg) throws Exception {
         this.cfg = cfg;
@@ -40,8 +38,6 @@ public final class Main {
         this.db = new Database(cfg.dbPath);
         this.notifier = new Notifier(cfg.discordWebhook);
         this.importer = new AddonImporter(cfg, db);
-        int purged = db.purgeSalesAfterGaps(MAX_GAP_SEC);
-        if (purged > 0) log("Removed " + purged + " sale estimates made across a gap in the history");
     }
 
     public static void main(String[] args) throws Exception {
@@ -178,11 +174,9 @@ public final class Main {
         List<Listing> listings = snap.listings();
         List<ItemStats> stats = Collector.stats(listings);
         long gap = now - db.lastSnapshotTs(houseId);
-        List<Sale> sales = gap <= MAX_GAP_SEC
-                ? Collector.sales(db.liveListings(houseId), listings)
-                : List.of(); // scanner was off: can't tell sold from expired
-        if (sales.isEmpty() && gap > MAX_GAP_SEC && db.lastSnapshotTs(houseId) > 0)
-            log("House " + houseId + ": gap of " + gap / 60 + " min since last snapshot, sales not estimated this time");
+        List<Sale> sales = Collector.sales(db.liveListings(houseId), listings, gap);
+        if (gap > Collector.SHORT_GAP_SEC && db.lastSnapshotTs(houseId) > 0)
+            log("House " + houseId + ": " + gap / 60 + " min since the last snapshot, sales partly estimated (underestimate)");
         db.saveSnapshot(houseId, now, snap.lastModified(), listings, stats, sales);
         log(String.format("House %d: %d listings, %d items, %d estimated sales", houseId, listings.size(), stats.size(), sales.size()));
 

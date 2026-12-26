@@ -35,15 +35,24 @@ public final class Collector {
         return out;
     }
 
+    /** Up to this gap every vanished listing is judged; beyond it only ones that couldn't have expired. */
+    public static final long SHORT_GAP_SEC = 150 * 60;
+    /** VERY_LONG listings have more than 12 h left, so they can't expire within a gap shorter than this. */
+    public static final long VERY_LONG_SEC = 12 * 3600;
+
     /**
      * Estimates sales by comparing with the previous snapshot. The API only shows
      * listings, so this is a guess:
-     *  - same listing, lower quantity: the difference was bought (partial buy);
-     *  - listing gone: counted as sold unless it was about to expire (SHORT)
-     *    or a cheaper listing of the same item is still up (a buyer would have
-     *    taken the cheaper one, so it was probably cancelled).
+     *  - same listing, lower quantity: the difference was bought (partial buy), whatever the gap;
+     *  - listing gone: counted as sold unless it could have expired or a cheaper listing of
+     *    the same item is still up (a buyer would have taken the cheaper one, so it was
+     *    probably cancelled). "Could have expired" depends on the gap since the previous snapshot:
+     *      up to 2.5 h   only SHORT listings (under 30 min left) are skipped;
+     *      up to 12 h    only VERY_LONG listings count (more than 12 h left, so they can't have expired);
+     *      over 12 h     no vanished listing counts, only partial buys.
+     *    Long gaps therefore give underestimates, never inflated numbers.
      */
-    public static List<Sale> sales(Map<Long, Listing> previous, List<Listing> current) {
+    public static List<Sale> sales(Map<Long, Listing> previous, List<Listing> current, long gapSec) {
         List<Sale> out = new ArrayList<>();
         if (previous.isEmpty()) return out;
         Map<Long, Listing> now = new HashMap<>();
@@ -60,7 +69,9 @@ public final class Collector {
                 }
                 continue;
             }
-            if ("SHORT".equalsIgnoreCase(old.timeLeft())) continue;
+            if (gapSec > VERY_LONG_SEC) continue;
+            if (gapSec > SHORT_GAP_SEC ? !"VERY_LONG".equalsIgnoreCase(old.timeLeft())
+                                       : "SHORT".equalsIgnoreCase(old.timeLeft())) continue;
             Long cheapest = cheapestNow.get(old.itemId());
             if (cheapest != null && cheapest < old.unitPrice()) continue;
             out.add(new Sale(old.itemId(), old.quantity(), old.unitPrice()));
